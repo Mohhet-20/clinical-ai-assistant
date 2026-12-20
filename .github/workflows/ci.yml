@@ -32,7 +32,27 @@ jobs:
       - name: Lint (ruff, incl. bandit security rules)
         run: ruff check .
       - name: Tests with coverage gate
-        run: pytest -q --cov --cov-report=term --cov-fail-under=85
+        id: tests
+        run: pytest -q --cov --cov-report=term --cov-fail-under=85 --junitxml=pytest-report.xml
+      - name: Report failing tests as annotations
+        if: failure() && steps.tests.outcome == 'failure'
+        run: |
+          python3 - <<'EOF'
+          import os, xml.etree.ElementTree as ET
+          if not os.path.exists("pytest-report.xml"):
+              print("::error title=Tests::pytest wrote no report (collection or start-up failure; see the step log).")
+              raise SystemExit
+          bad = 0
+          for case in ET.parse("pytest-report.xml").iter("testcase"):
+              for kind in ("failure", "error"):
+                  node = case.find(kind)
+                  if node is not None:
+                      bad += 1
+                      msg = (node.get("message") or "").replace("\n", " ")[:300]
+                      print(f"::error title={kind}: {case.get('classname')}.{case.get('name')}::{msg}")
+          if not bad:
+              print("::error title=Tests::No test failed, so the coverage gate (85%) is what failed.")
+          EOF
       - name: Clinical quality gate (annotated gold set)
         run: python evaluate.py --gate --json eval-report.json
       - name: Dependency vulnerability audit
