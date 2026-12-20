@@ -117,12 +117,36 @@ jobs:
           for i in $(seq 1 15); do curl -fsS http://localhost:8080/healthz && break; sleep 1; done
           curl -fsSI http://localhost:8080/ | grep -qi "content-security-policy"
       - name: Scan images for vulnerabilities (fail on fixable critical/high)
+        id: scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: clarity-api:ci
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
+          format: json
+          output: trivy-api.json
+      - name: Report scan findings as annotations
+        if: failure() && steps.scan.outcome == 'failure'
+        run: |
+          python3 - <<'EOF'
+          import json, os
+          if not os.path.exists("trivy-api.json"):
+              print("::error title=Image scan::The scanner wrote no report, so it failed before scanning (see the step log).")
+              raise SystemExit
+          report = json.load(open("trivy-api.json"))
+          found = 0
+          for result in report.get("Results", []):
+              for v in result.get("Vulnerabilities") or []:
+                  found += 1
+                  print(f"::error title={v['VulnerabilityID']} ({v.get('Severity')})::{result.get('Target')}: "
+                        f"{v['PkgName']} {v.get('InstalledVersion')} -> fixed in {v.get('FixedVersion')}")
+              for s in result.get("Secrets") or []:
+                  found += 1
+                  print(f"::error title=Secret ({s.get('Severity')})::{result.get('Target')}: {s.get('RuleID')} line {s.get('StartLine')}")
+          if not found:
+              print("::error title=Image scan::The report lists no findings, so the scanner failed for another reason.")
+          EOF
       - name: Software bill of materials (CycloneDX)
         uses: anchore/sbom-action@v0.17.8
         with:
