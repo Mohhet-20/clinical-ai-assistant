@@ -148,7 +148,7 @@ jobs:
               print("::error title=Image scan::The report lists no findings, so the scanner failed for another reason.")
           EOF
       - name: Software bill of materials (CycloneDX)
-        uses: anchore/sbom-action@v0.17.8
+        uses: anchore/sbom-action@v0.24.4
         with:
           image: clarity-api:ci
           format: cyclonedx-json
