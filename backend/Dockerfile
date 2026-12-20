@@ -1,14 +1,16 @@
 FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /app
-# Apply Debian security fixes and current pip/setuptools on top of the base image, so the image scan in CI only
-# reports issues that have no fix yet.
+# Apply Debian security fixes on top of the base image.
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
-    && rm -rf /var/lib/apt/lists/* \
-    && pip install --upgrade pip setuptools wheel
+    && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
-RUN pip install -r requirements.txt
+# pip is only needed to build the image. It bundles an old copy of setuptools (pip/_vendor), which the image scan
+# flags (CVE-2025-47273), so it is removed once the requirements are installed.
+RUN pip install --upgrade setuptools wheel \
+    && pip install -r requirements.txt \
+    && pip uninstall -y pip
 COPY app ./app
 COPY data ./data
 COPY train_model.py ingest_pubmed.py ./
