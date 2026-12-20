@@ -17,7 +17,8 @@ SIGNALS: dict[str, tuple[str, str]] = {
     "fatigue": ("symptom", "Fatigue"), "tiredness": ("symptom", "Fatigue"),
     "thirst": ("symptom", "Increased thirst"), "polydipsia": ("symptom", "Increased thirst"),
     "frequent urination": ("symptom", "Frequent urination"), "polyuria": ("symptom", "Frequent urination"),
-    "headache": ("symptom", "Headache"), "dizziness": ("symptom", "Dizziness"),
+    "headache": ("symptom", "Headache"), "dizziness": ("symptom", "Dizziness"), "dizzy": ("symptom", "Dizziness"),
+    "light-headed": ("symptom", "Dizziness"), "light headed": ("symptom", "Dizziness"), "lightheaded": ("symptom", "Dizziness"),
     "lightheadedness": ("symptom", "Dizziness"), "fainting": ("symptom", "Fainting"),
     "syncope": ("symptom", "Fainting"), "blurred vision": ("symptom", "Blurred vision"),
     "blurry vision": ("symptom", "Blurred vision"), "weight loss": ("symptom", "Unintended weight loss"),
@@ -69,7 +70,9 @@ _NEGATION = re.compile(
     r"\b(?P<cue>no|not|denies?|denied|without|negative for|never had|no history of|family history of|free of|absence of|ruled out"
     # a relative's diagnosis is not the patient's ("Mother has diabetes"); captured as Family history instead
     r"|(?:mother|father|mom|dad|brother|sister|sibling|parents?|grand(?:mother|father|parent)|aunt|uncle|son|daughter|cousin)(?:'s)?\s+"
-    r"(?:has|had|have|with|diagnosed with|died of|suffers? from))\b(?:\s+\w+){0,3}\s*$",
+    r"(?:has|had|have|with|diagnosed with|died of|suffers? from))\b"
+    # scope: up to five following words, which may be a list ("denies fever, chills, or weight loss")
+    r"(?:[\s,/]+(?:or\s+|and\s+|nor\s+)?[\w'-]+){0,5}[\s,/]*(?:or|and|nor)?\s*$",
     re.IGNORECASE)
 # Post-negation triggers follow the finding: "chest pain resolved", "MI was ruled out".
 _POST_NEGATION = re.compile(r"^\s*(?:has |have |had |was |were |is |are |now )?(?:resolved|ruled out|absent|negative|unlikely|denied|excluded)\b", re.IGNORECASE)
@@ -78,8 +81,14 @@ _POST_NEGATION = re.compile(r"^\s*(?:has |have |had |was |were |is |are |now )?(
 _TERMINATOR = re.compile(r"\b(?:but|however|although|though|except|apart from|aside from|reports?|presents? with|complains? of|now has|admits? to)\b", re.IGNORECASE)
 
 
+_NON_PREFIX = re.compile(r"\bnon[-\s]?$", re.IGNORECASE)   # "non-smoker", "non smoker"
+
+
 def _negation_trigger(clause: str, start: int, end: int) -> re.Match[str] | None:
     """The pre- or post-negation trigger that applies to clause[start:end], if any."""
+    prefix = _NON_PREFIX.search(clause[max(0, start - 4):start])
+    if prefix:
+        return prefix
     window = clause[max(0, start - 60):start]
     cuts = list(_TERMINATOR.finditer(window))
     if cuts:
@@ -143,15 +152,30 @@ def _num(pattern: str, text: str, flags: int = re.IGNORECASE) -> re.Match[str] |
     return re.search(pattern, text, flags)
 
 
+# Body temperature, first match wins: "temp 38.5" / "temperature 101 F"; the charting shorthand "T 38.5" (capital T,
+# Celsius with a decimal, to avoid "T 2 DM"); a body-temperature-range value with a decimal and an explicit unit
+# ("febrile 38.9 C", "102.1 °F").
+_TEMPERATURE = [
+    re.compile(r"(?:\btemp(?:erature)?\b)[^\d]{0,10}(?P<v>\d{2,3}(?:\.\d+)?)\s*°?\s*(?P<u>[CF])?\b", re.IGNORECASE),
+    re.compile(r"\bT\s*[:=]?\s*(?P<v>(?:3[4-9]|4[0-3])\.\d)\s*°?\s*C?\b"),
+    re.compile(r"(?<![\d.])(?P<v>(?:3[4-9]|4[0-3])\.\d)\s*°?\s*(?P<u>C)\b"),
+    re.compile(r"(?<![\d.])(?P<v>(?:9[5-9]|10\d)\.\d)\s*°?\s*(?P<u>F)\b"),
+]
+
+
 def extract_vitals(text: str) -> dict[str, Any]:
     """Pull simple numeric findings out of free text. Everything is optional."""
     v: dict[str, Any] = {}
     m = _num(r"(\d{1,3})[\s-]*(?:year|yr)s?[\s-]*old", text) or _num(r"\bage\b[\s:]*(\d{1,3})\b", text) or _num(r"\b(\d{1,3})\s*(?:years?|yrs?)\b(?!\s*(?:of|ago))", text) or _num(r"\b(\d{2})\s*(?:y/?o|yo)\b", text)
+    # charting shorthand at the start of a sentence: "58M presenting with ...", "72 F, known COPD"
+    short = _num(r"(?:^|[;\n]\s*|(?<!\d)\.\s+)(\d{1,3})\s?([MF])\b(?!\s*°)", text, 0)   # "101.3 F" is not an age
+    if not m and short:
+        m = short
     if m and 0 < int(m.group(1)) < 120:
         v["age"] = int(m.group(1))
-    if _num(r"\b(?:female|woman|girl)\b", text):
+    if _num(r"\b(?:female|woman|girl)\b", text) or (short and short.group(2) == "F"):
         v["sex"] = 0
-    elif _num(r"\b(?:male|man|boy)\b", text):
+    elif _num(r"\b(?:male|man|boy)\b", text) or (short and short.group(2) == "M"):
         v["sex"] = 1
     m = _num(r"(?:\bbp\b|blood pressure)[^\d]{0,15}(\d{2,3})\s*/\s*(\d{2,3})", text) or _num(r"\b(\d{2,3})\s*/\s*(\d{2,3})\s*mm\s?hg", text)
     if m:
@@ -180,11 +204,10 @@ def extract_vitals(text: str) -> dict[str, Any]:
     m = _num(r"(?:\bspo2\b|\bsao2\b|\bsp02\b|o2 sat(?:uration)?s?|oxygen saturation|pulse ?ox(?:imetry)?|\bsats?\b)[^\d]{0,12}(\d{2,3})\s*%?", text)
     if m and 50 <= int(m.group(1)) <= 100:
         v["spo2"] = int(m.group(1))
-    # "temp 38.5" / "temperature 101 F", or the charting shorthand "T 38.5" (capital T, Celsius with a decimal, to avoid "T 2 DM")
-    m = _num(r"(?:\btemp(?:erature)?\b)[^\d]{0,10}(\d{2,3}(?:\.\d+)?)\s*°?\s*([CF])?\b", text) or _num(r"\bT\s*[:=]?\s*((?:3[4-9]|4[0-3])\.\d)()\s*°?\s*C?\b", text, 0)
+    m = next((found for pattern in _TEMPERATURE if (found := pattern.search(text))), None)
     if m:
-        t = float(m.group(1))
-        if (m.group(2) or "").upper() == "F" or t > 50:
+        t = float(m["v"])
+        if (m.groupdict().get("u") or "").upper() == "F" or t > 50:
             t = (t - 32) * 5 / 9
         if 30 <= t <= 45:
             v["temperature"] = round(t, 1)

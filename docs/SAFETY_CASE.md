@@ -44,6 +44,8 @@ Clarity helps a qualified clinician review a de-identified or synthetic clinical
 | H30 | Renally contraindicated drug not flagged | Metformin listed with eGFR <30 | Medication-safety action citing the FDA 2016 labelling change | `export_demo.py` sepsis case; reviewed in UI |
 | H31 | Clinician mistakes or misunderstands what the NLP read | Opaque extraction | Explain view shows every span with its status and trigger; a test guarantees highlighted spans never contradict extracted findings | `test_annotations_explain_every_decision`, `test_annotations_agree_with_extraction`, `Explain.test.tsx` |
 | H32 | Precomputed demo output mistaken for a live analysis | Server asleep at first visit | Demo results are labelled "Offline demo", review buttons that write to the audit trail are disabled, and FHIR export is unavailable until the server is live | `Explain.test.tsx` (offline demo tests) |
+| H33 | Negated or listed finding reported as present | "Non-smoker" read as smoking; "denies fever, chills, or weight loss" negated only the first item | "non-" prefix negation; negation scope runs through comma/"or" lists (up to five words) until a terminator such as "but" or "reports" | `test_challenge_set_negation_and_lexicon_gaps` |
+| H34 | Vitals written in charting shorthand not read | "58M", "febrile 38.9 C" | Sentence-initial age/sex shorthand; temperatures with a decimal and an explicit C/F unit; guarded so "101.3 F" is never an age | `test_challenge_set_vitals_gaps`, `test_shorthand_age_does_not_read_temperatures_or_mid_sentence_numbers` |
 
 ## Measured quality
 
@@ -59,6 +61,8 @@ Clarity helps a qualified clinician review a de-identified or synthetic clinical
 | Score accuracy (NEWS2, eGFR) | 1.00 | 1.00 |
 
 **Read these figures as a regression baseline, not a performance claim.** The set is small and synthetic, and it was written by the developers. Its first version scored 1.00 while missing every common abbreviation; adversarial probing then exposed four real defects (H20 to H23), which are now fixed and included in the set. Real-world accuracy can only be established on an independent set of de-identified notes annotated by clinicians. That is item 1 below.
+
+**A blind challenge set.** [backend/eval/challenge_round1.jsonl](../backend/eval/challenge_round1.jsonl) holds 30 further synthetic notes, written and labelled without running the parser on them. Their first run is the only estimate here that was not fitted to: entity precision and recall 0.968, negation accuracy 0.867 (13 of 15), urgent sensitivity 10 of 11 with no false urgent flags, and vitals 34 of 36. The defects it exposed are H33 and H34, now fixed. Two misses remain and are left unfixed: fever inferred from a temperature with no mention of fever, and an arguable urgency label. Because the fixes were made against this set, it is now a regression set too, and the next estimate needs a new one. It is still synthetic and developer-written, so it does not replace item 1.
 
 ## Residual risks (accepted for a prototype, open for production)
 

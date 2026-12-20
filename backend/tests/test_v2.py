@@ -116,6 +116,36 @@ def test_pulse_ox_is_saturation_not_heart_rate() -> None:
     assert v == {"spo2": 89, "temperature": 38.5}
 
 
+# Gaps found by the blind challenge set (eval/challenge_round1.jsonl): each case failed before the fix.
+@pytest.mark.parametrize("text,present,absent", [
+    ("Non-smoker. Father had an MI.", ["Family history"], ["Smoking", "Heart disease"]),
+    ("non smoker, no alcohol", [], ["Smoking", "Alcohol use"]),
+    ("Denies fever, chills, or weight loss. Reports fatigue.", ["Fatigue"], ["Fever", "Unintended weight loss"]),
+    ("No nausea or headache, but complains of cough.", ["Cough"], ["Nausea", "Headache"]),
+    ("HR 38, dizzy, BP 86/50.", ["Dizziness"], []),
+    ("Felt light-headed on standing.", ["Dizziness"], []),
+])
+def test_challenge_set_negation_and_lexicon_gaps(text, present, absent) -> None:
+    names = {e["name"] for e in nlp.extract_entities(text)}
+    assert set(present) <= names and not set(absent) & names
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("58M presenting with chest pain.", {"age": 58, "sex": 1}),
+    ("Seen today. 72 F, known COPD.", {"age": 72, "sex": 0}),
+    ("Elderly woman, febrile 38.9 C, RR 28.", {"sex": 0, "temperature": 38.9, "respiratory_rate": 28}),
+    ("Spiked to 102.1 F overnight.", {"temperature": 38.9}),
+    ("Temp 101.3 F, HR 112.", {"temperature": 38.5, "heart_rate": 112}),
+])
+def test_challenge_set_vitals_gaps(text, expected) -> None:
+    assert nlp.extract_vitals(text) == expected
+
+
+def test_shorthand_age_does_not_read_temperatures_or_mid_sentence_numbers() -> None:
+    assert "age" not in nlp.extract_vitals("Temp 101 F at triage.")
+    assert "age" not in nlp.extract_vitals("Given 5 F of fluid")  # not at the start of a sentence
+
+
 # ---------------------------------------------------------------- guardrails
 class FakeLLM:
     def __init__(self, reply: str) -> None:

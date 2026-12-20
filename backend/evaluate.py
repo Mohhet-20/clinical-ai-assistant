@@ -3,6 +3,7 @@
     python evaluate.py                      # report
     python evaluate.py --json report.json   # also write machine-readable results
     python evaluate.py --gate               # exit 1 if any metric is below THRESHOLDS (used in CI)
+    python evaluate.py --set eval/challenge_round1.jsonl   # report on another annotated set (never gated)
 
 Runs fully offline (rules mode, no PubMed). Gold labels in eval/gold.jsonl are
 clinical truth written independently of the system's output, so failures are
@@ -41,7 +42,10 @@ def evaluate(path: Path = GOLD) -> dict:
         found = set(r["symptoms"] + r["conditions"] + r["medications"] + r["risk_factors"])
         miss = [e for e in c["present"] if e not in found]
         wrong = [e for e in c["absent"] if e in found]
-        tp, fn, fp = tp + len(c["present"]) - len(miss), fn + len(miss), fp + len(wrong)
+        # Precision counts every extraction that is not annotated as present: an entity the note never mentions is
+        # as wrong as a negated one. (Counting only the annotated negations would hide spurious extractions.)
+        spurious = sorted(found - set(c["present"]) - set(c["absent"]))
+        tp, fn, fp = tp + len(c["present"]) - len(miss), fn + len(miss), fp + len(wrong) + len(spurious)
         neg_total, neg_ok = neg_total + len(c["absent"]), neg_ok + len(c["absent"]) - len(wrong)
         urg[("tp" if r["urgent_attention"] else "fn") if c["urgent"] else ("fp" if r["urgent_attention"] else "tn")] += 1
         bad_vitals = {k: (v, r["vitals"].get(k)) for k, v in c.get("vitals", {}).items() if r["vitals"].get(k) != v}
@@ -63,8 +67,8 @@ def evaluate(path: Path = GOLD) -> dict:
             score_ok += got == c["egfr"]
             if got != c["egfr"]:
                 score_miss["egfr"] = (c["egfr"], got)
-        if miss or wrong or bad_vitals or cond_miss or score_miss or r["urgent_attention"] != c["urgent"]:
-            failures.append({"id": c["id"], "missed": miss, "false_positive": wrong, "vitals": bad_vitals, "urgent": (c["urgent"], r["urgent_attention"]),
+        if miss or wrong or spurious or bad_vitals or cond_miss or score_miss or r["urgent_attention"] != c["urgent"]:
+            failures.append({"id": c["id"], "missed": miss, "false_positive": wrong, "unannotated": spurious, "vitals": bad_vitals, "urgent": (c["urgent"], r["urgent_attention"]),
                              "top_condition": (c.get("top_condition"), top) if cond_miss else None, "scores": score_miss or None})
     p, rc = _ratio(tp, tp + fp), _ratio(tp, tp + fn)
     metrics = {"entity_precision": p, "entity_recall": rc, "entity_f1": round(2 * p * rc / (p + rc), 3) if p + rc else 0.0,
@@ -79,9 +83,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--json", type=Path)
     ap.add_argument("--gate", action="store_true")
+    ap.add_argument("--set", type=Path, default=GOLD, help="annotated JSONL to evaluate (default: the gold set)")
     args = ap.parse_args()
-    rep = evaluate()
-    print(f"Gold cases: {rep['cases']}\n")
+    if args.gate and args.set.resolve() != GOLD.resolve():
+        ap.error("--gate applies to the gold set only")
+    rep = evaluate(args.set)
+    print(f"{args.set.name}: {rep['cases']} cases\n")
     print(f"{'metric':26} {'value':>7} {'floor':>7}")
     below = []
     for k, v in rep["metrics"].items():

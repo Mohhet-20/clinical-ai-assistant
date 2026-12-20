@@ -55,7 +55,8 @@ The agent is a three-step LangChain pipeline (understand the patient → fetch e
 
 - **Rules first, LLM optional.** The clinically important parts (negation, vitals, scores, urgent flags) are deterministic and tested. The LLM only drafts the summary and extraction, and only from redacted text. Its output is then checked: replies that prescribe or dose are rejected, and citations to sources it wasn't given are removed.
 - **Published scores over my own models.** NEWS2 and qSOFA are validated and widely used. The two ML models are small logistic regressions trained on old public cohorts. They're shown as signals, with their limitations, and never drive urgency on their own.
-- **Measure, don't assume.** `backend/eval/gold.jsonl` is a 43-case annotated set covering negation, abbreviations, family history and urgent cases. CI fails if any metric drops. Most of these cases come from bugs I found by trying to break the parser. For example, "pulse ox 89%" was being read as a heart rate, and "c/o SOB, CP" was missed.
+- **Measure, don't assume.** `backend/eval/gold.jsonl` is a 43-case annotated set covering negation, abbreviations, family history and urgent cases. CI fails if any metric drops. Most of these cases come from bugs I found by trying to break the parser. For example, "pulse ox 89%" was being read as a heart rate, and "c/o SOB, CP" was missed. Precision counts every extracted entity the annotation doesn't list as present, not only the annotated negations.
+- **A gold set the parser was fixed against can't estimate how it does on new notes**, so `eval/challenge_round1.jsonl` holds 30 synthetic notes written and labelled without running the parser on them. Its first run gave entity precision and recall 0.968, negation accuracy 0.867 (13/15), urgent sensitivity 10/11 and vitals 34/36. The misses were "non-smoker" read as smoking, a list negation ("denies fever, chills, or weight loss") that stopped at the first comma, "dizzy" missing from the lexicon, and age ("58M") and temperature ("febrile 38.9 C") written without a label. Those are fixed and covered by unit tests. Two misses remain: an inferred finding (fever from 101.3 °F with no mention of fever) and an urgency label that is arguable (exercise-induced wheeze). Since the fixes were made against this set, the next estimate needs a new one.
 - **Nothing identifiable leaves the server.** PubMed is only ever queried with recognised clinical terms, never free text. The tests use a fake LLM and a fake PubMed client and check exactly what each one received.
 - **The audit log stores hashes, not notes.** Each record chains to the previous one, so `GET /v1/audit/verify` detects edits.
 
@@ -89,8 +90,9 @@ Sample inputs are in `samples/` (two notes and a lab PDF, all synthetic). The UI
 ```bash
 cd backend
 ruff check .
-pytest -q --cov            # 112 tests, ~92% coverage
-python evaluate.py --gate  # clinical quality gate
+pytest -q --cov            # 124 tests, ~92% coverage
+python evaluate.py --gate  # clinical quality gate (gold set)
+python evaluate.py --set eval/challenge_round1.jsonl  # blind challenge set, reported, not gated
 
 cd ../frontend
 npm test                   # Vitest
