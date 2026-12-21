@@ -64,7 +64,7 @@ The full hazard log, with the control and test for each hazard, is in [docs/SAFE
 
 ## Running it
 
-Requires Python 3.10+ and Node 18+.
+Requires Python 3.10+ and Node 22+.
 
 **Windows:** `.\setup.ps1` then `.\start.ps1`. The API runs at http://localhost:8000 and the UI at http://localhost:5173.
 
